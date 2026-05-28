@@ -1,63 +1,33 @@
 # vnpy_kline
 
-基于 pyecharts 的 vnpy K线图表插件，支持自定义周期合成、浏览器内嵌显示。
+K线图表插件 for VeighNa (vnpy)，基于 pyecharts/ECharts 渲染。
+
+## 特性
+
+- 基于 pyecharts 的交互式 K 线图表，支持缩放、平移、十字光标
+- 成交量、MA、BOLL、MACD、RSI、KDJ 等常用技术指标
+- **自定义技术指标叠加**：策略可输出自定义指标（如自定义均线、信号线等）到图表副图
+- **交易标记**：成交记录以 markLine/markPoint 标注在 K 线上，盈利/亏损用红/绿虚线区分，开平仓用三角标记
+- **图例显隐控制**：各指标默认显隐状态可配置，用户点击图例切换
+
+### 默认图例状态
+
+| 系列 | 默认显示 |
+|------|---------|
+| K 线 | ✅ |
+| 成交量 | ✅ |
+| MA10 / MA30 | ✅ |
+| MA5 / MA20 / MA60 | ❌ |
+| BOLL 上下轨 | ❌ |
+| MACD / DIF / DEA | ❌ |
+| RSI | ❌ |
+| KDJ | ❌ |
+| 自定义指标 | ✅ |
 
 ## 安装
 
 ```bash
-cd vnpy_kline/
-pip install .
+pip install -e .
 ```
 
-## 使用
-
-在 `run.py` 中添加：
-
-```python
-from vnpy_kline import KLineApp
-main_engine.add_app(KLineApp)
-```
-
-启动 vnpy 后在菜单栏中点击 **K线图表** 打开。
-
-### 独立使用 KLineChart
-
-```python
-from vnpy_kline import KLineChart
-
-chart = KLineChart(title="IF888 15分钟")
-chart.from_db(symbol="IF888", exchange=Exchange.CFFEX,
-              interval=Interval.MINUTE,
-              start=datetime(2024, 1, 1), end=datetime(2024, 6, 1))
-chart.add_ma(5, 10, 20, 60)
-chart.add_boll()
-chart.add_macd()
-chart.add_rsi()
-chart.add_kdj()
-chart.show()
-```
-
-## 支持周期
-
-| 周期 | 数据来源 |
-|------|----------|
-| 1分钟 | 数据库原生 `Interval.MINUTE` |
-| 5/15/30分钟 | 从1分钟K线合成 |
-| 60分钟 | 优先 `Interval.HOUR`，无数据则从1分钟合成 |
-| 2/4小时 | 从1分钟K线合成 |
-| 1日 | 优先 `Interval.DAILY`，无数据则从1分钟合成 |
-| 1周 | 优先 `Interval.WEEKLY`，无数据则从1分钟合成 |
-| 1月 | 从1分钟K线合成 |
-
-## 功能
-
-- 品种/周期/日期范围选择
-- 自动合成非原生K线周期（5分、15分、30分、2小时、4小时、月线）
-- 支持布林带、MACD、RSI、KDJ 等指标（点击图例切换显示）
-- QWebEngineView 内嵌显示，回退到浏览器打开
-
-## 依赖
-
-- `vnpy>=4.0.0`
-- `pyecharts>=2.0.0`
-- `PySide6`（可选，内嵌图表需要 `QtWebEngineWidgets`）
+依赖：`vnpy>=4.0.0`, `pyecharts>=2.0.0`

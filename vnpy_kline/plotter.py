@@ -54,6 +54,11 @@ COLOR_K = "#faca51"
 COLOR_D = "#2f82e2"
 COLOR_J = "#14b143"
 
+CUSTOM_COLORS = [
+    "#FF6B6B", "#4ECDC4", "#45B7D1", "#96CEB4",
+    "#FFEAA7", "#DDA0DD", "#98D8C8", "#F7DC6F",
+    "#BB8FCE", "#85C1E9",
+]
 
 def _color_up_down(up: str, down: str) -> JsCode:
     """生成基于涨跌的颜色映射JS代码"""
@@ -132,6 +137,9 @@ class KLineChart:
         self.width = width
         self.height = height
         self.df: Optional[pd.DataFrame] = None
+        self._interval: Optional[Interval] = None
+        self._mark_line_data: Optional[list] = None
+        self._mark_point_data: Optional[list] = None
 
         self._has_volume = False
         self._ma_windows: list[int] = []
@@ -139,6 +147,7 @@ class KLineChart:
         self._macd_params: Optional[tuple] = None
         self._rsi_period: Optional[int] = None
         self._kdj_params: Optional[tuple] = None
+        self._custom_line_data: dict = {}
 
     # ------------------------------------------------------------------
     # 数据加载
@@ -159,6 +168,10 @@ class KLineChart:
         ]
         self.df = pd.DataFrame(records)
         self.df = self.df.sort_values("datetime").reset_index(drop=True)
+
+        if bars:
+            self._interval = bars[0].interval
+
         return self
 
     def from_db(self, symbol: str, exchange: Exchange,
@@ -205,6 +218,11 @@ class KLineChart:
         self._kdj_params = (period, k_period, d_period)
         return self
 
+    def add_custom_lines(self, data: dict):
+        """添加自定义策略指标线"""
+        self._custom_line_data = data
+        return self
+
     # ------------------------------------------------------------------
     # 计算指标
     # ------------------------------------------------------------------
@@ -229,12 +247,29 @@ class KLineChart:
         if self._kdj_params:
             calc_kdj(self.df, *self._kdj_params)
 
+        if self._custom_line_data:
+            for name, values in self._custom_line_data.items():
+                self.df[f"_custom_{name}"] = values
+
+    # ------------------------------------------------------------------
+    # 交易标记
+    # ------------------------------------------------------------------
+
+    def add_trade_markers(self, line_data: list,
+                          point_data: list):
+        """添加交易标记（markLine/markPoint 原始数据）"""
+        self._mark_line_data = line_data
+        self._mark_point_data = point_data
+        return self
+
     # ------------------------------------------------------------------
     # 图表构建
     # ------------------------------------------------------------------
 
     def _xaxis(self) -> list:
         """返回x轴标签（时间字符串）"""
+        if self._interval in {Interval.DAILY, Interval.WEEKLY}:
+            return self.df["datetime"].dt.strftime("%Y-%m-%d").tolist()
         return self.df["datetime"].dt.strftime("%Y-%m-%d %H:%M").tolist()
 
     def _main_chart(self, x_data: list[str], legend_top: str = "2%") -> "Kline":
@@ -248,6 +283,10 @@ class KLineChart:
             selected["Boll上轨"] = False
             selected["Boll中轨"] = False
             selected["Boll下轨"] = False
+
+        for w in self._ma_windows:
+            if w not in (10, 30):
+                selected[f"MA{w}"] = False
 
         kline = (
             Kline()
@@ -273,8 +312,11 @@ class KLineChart:
                 tooltip_opts=opts.TooltipOpts(
                     trigger="axis",
                     axis_pointer_type="cross",
-                    background_color="rgba(50,50,50,0.8)",
-                    border_color="#333",
+                    background_color="#333",
+                    border_color="#555",
+                    textstyle_opts=opts.TextStyleOpts(
+                        color="#FFF", font_size=12
+                    ),
                 ),
                 yaxis_opts=opts.AxisOpts(
                     is_scale=True,
@@ -326,6 +368,36 @@ class KLineChart:
                 )
                 kline = kline.overlap(line)
 
+        # 交易标记（仅注入 candlestick series[0]）
+        if self._mark_line_data:
+            kline.options["series"][0]["markLine"] = {
+                "silent": True,
+                "symbol": ["none", "none"],
+                "label": {"show": False},
+                "lineStyle": {
+                    "type": "dashed",
+                    "width": 1.5,
+                },
+                "data": self._mark_line_data,
+            }
+        if self._mark_point_data:
+            kline.options["series"][0]["markPoint"] = {
+                "data": self._mark_point_data,
+                "label": {"show": False},
+                "emphasis": {
+                    "label": {
+                        "show": True,
+                        "position": "top",
+                        "color": "#FFF",
+                        "backgroundColor": "rgba(50,50,50,0.9)",
+                        "padding": [4, 8],
+                        "borderRadius": 4,
+                        "fontSize": 11,
+                        "formatter": JsCode("function(params){return params.name;}"),
+                    }
+                },
+            }
+
         return kline
 
     def _volume_chart(self, x_data: list[str], xaxis_index: int = 0,
@@ -367,15 +439,23 @@ class KLineChart:
         show_macd = self._macd_params is not None
         show_rsi = self._rsi_period is not None
         show_kdj = self._kdj_params is not None
+        show_custom = bool(self._custom_line_data)
         has_right = show_rsi or show_kdj
 
         selected = {}
+        if show_macd:
+            selected["MACD"] = False
+            selected["DIF"] = False
+            selected["DEA"] = False
         if show_rsi:
             selected[f"RSI({self._rsi_period})"] = False
         if show_kdj:
             selected["K"] = False
             selected["D"] = False
             selected["J"] = False
+        if show_custom:
+            for name in self._custom_line_data:
+                selected[name] = True
 
         # MACD柱状图（左轴）
         if show_macd:
@@ -463,6 +543,25 @@ class KLineChart:
                     )
                     combined = combined.overlap(line)
 
+        # 自定义策略指标（左轴）
+        if show_custom:
+            for i, name in enumerate(self._custom_line_data):
+                col = f"_custom_{name}"
+                if col not in df.columns:
+                    continue
+                color = CUSTOM_COLORS[i % len(CUSTOM_COLORS)]
+                line = (
+                    Line()
+                    .add_xaxis(x_data)
+                    .add_yaxis(
+                        name, df[col].round(2).tolist(),
+                        is_symbol_show=False,
+                        linestyle_opts=opts.LineStyleOpts(width=1, color=color),
+                        label_opts=opts.LabelOpts(is_show=False),
+                    )
+                )
+                combined = combined.overlap(line)
+
         combined.set_global_opts(
             legend_opts=opts.LegendOpts(
                 is_show=True, pos_top=legend_top,
@@ -493,7 +592,7 @@ class KLineChart:
         show_macd = self._macd_params is not None
         show_rsi = self._rsi_period is not None
         show_kdj = self._kdj_params is not None
-        show_any_indicator = show_macd or show_rsi or show_kdj
+        show_any_indicator = show_macd or show_rsi or show_kdj or bool(self._custom_line_data)
 
         # 计算图例行数: 每行 3.5%
         legend_rows = 1 + int(show_vol) + int(show_any_indicator)
